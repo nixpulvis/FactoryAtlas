@@ -22,6 +22,12 @@ public:
 	void UpdateFullscreen(bool bWanted);
 
 	/**
+	 * Clears an offset left on the map's window. The game slides the window in when the map opens and reuses the same
+	 * window every time, so an offset still there once nothing is animating stays for good and moves the whole map.
+	 */
+	void SettleWindow();
+
+	/**
 	 * The same layer menu, configure panel, hover label and shortcuts for the separate map window, which lays it
 	 * over its own map. Clicks on that map are handled as on the game's.
 	 */

@@ -2384,6 +2384,7 @@ public:
 
 		if (UAtlasMapHud* Host = Owner.Get())
 		{
+			Host->SettleWindow();
 			Host->UpdateFullscreen(Atlas->IsFullscreen());
 		}
 
@@ -5937,6 +5938,26 @@ namespace AtlasFullscreen
 	}
 }
 
+void UAtlasMapHud::SettleWindow()
+{
+	const UUserWidget* Container = GetTypedOuter<UUserWidget>();
+	for (UWidget* Widget = this; Widget && Widget != Container; Widget = AtlasFullscreen::ParentOf(Widget))
+	{
+		const FVector2D Shift = Widget->GetRenderTransform().Translation;
+		if (Shift.IsNearlyZero())
+		{
+			continue;
+		}
+		const UUserWidget* Animator = Widget->GetTypedOuter<UUserWidget>();
+		if (!Animator || Animator->IsAnyAnimationPlaying())
+		{
+			continue;
+		}
+		UE_LOG(LogFactoryAtlas, Display, TEXT("Map window left %.0f,%.0f out of place on %s, put back"), Shift.X, Shift.Y, *Widget->GetName());
+		Widget->SetRenderTranslation(FVector2D::ZeroVector);
+	}
+}
+
 void UAtlasMapHud::UpdateFullscreen(bool bWanted)
 {
 	if (bWanted != bFullscreenApplied)
@@ -6038,20 +6059,6 @@ void UAtlasMapHud::ApplyFullscreen()
 
 	for (UWidget* Widget : Path)
 	{
-		// A render transform moves a widget after layout, so an offset left by the window's own layout or an
-		// animation would push the map past the screen's edge.
-		if (!Widget->GetRenderTransform().IsIdentity())
-		{
-			FullscreenUndo.Add([Weak = TWeakObjectPtr<UWidget>(Widget), Transform = Widget->GetRenderTransform()]()
-			{
-				if (UWidget* W = Weak.Get())
-				{
-					W->SetRenderTransform(Transform);
-				}
-			});
-			Widget->SetRenderTransform(FWidgetTransform());
-		}
-
 		// A user widget can pad its own content.
 		if (UUserWidget* User = Cast<UUserWidget>(Widget); User && User->GetPadding() != FMargin(0.f))
 		{
