@@ -38,6 +38,12 @@ private:
 	void ApplyFullscreen();
 	void RestoreFullscreen();
 
+	/**
+	 * Turns the slide-in of the map's window off while fullscreen, through the option the game's window has for it.
+	 * Has to run while the map screen is being built, before the window reads the option.
+	 */
+	void ChooseWindowAnimation();
+
 	bool bFullscreenApplied = false;
 	/** Puts back each slot and visibility fullscreen changed, run in reverse order. */
 	TArray<TFunction<void()>> FullscreenUndo;

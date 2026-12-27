@@ -5803,6 +5803,7 @@ TSharedRef<SWidget> UAtlasMapHud::MakeWindowHud()
 TSharedRef<SWidget> UAtlasMapHud::RebuildWidget()
 {
 	Super::RebuildWidget();
+	ChooseWindowAnimation();
 	UE_LOG(LogFactoryAtlas, Display, TEXT("[frame %llu] Menu built"), GFrameCounter);
 	Hud = SNew(SAtlasHud);
 	Hud->Owner = this;
@@ -5963,6 +5964,25 @@ void UAtlasMapHud::UpdateFullscreen(bool bWanted)
 			Widget->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
+}
+
+void UAtlasMapHud::ChooseWindowAnimation()
+{
+	static const FName Name(TEXT("mPlayShowAnimation"));
+	for (UWidget* Widget = this; Widget; Widget = AtlasFullscreen::ParentOf(Widget))
+	{
+		if (const FBoolProperty* Property = FindFProperty<FBoolProperty>(Widget->GetClass(), Name))
+		{
+			// What the map screen itself asks for, which is what windowed mode keeps.
+			const bool bUsual = Property->GetPropertyValue_InContainer(Widget->GetArchetype());
+			const UAtlasSubsystem* Atlas = Sub();
+			const bool bPlay = bUsual && !(Atlas && Atlas->IsFullscreen());
+			Property->SetPropertyValue_InContainer(Widget, bPlay);
+			UE_LOG(LogFactoryAtlas, Display, TEXT("Map window slides in: %s (usually %s)"), bPlay ? TEXT("yes") : TEXT("no"), bUsual ? TEXT("yes") : TEXT("no"));
+			return;
+		}
+	}
+	UE_LOG(LogFactoryAtlas, Display, TEXT("Map window has no slide-in option"));
 }
 
 void UAtlasMapHud::ApplyFullscreen()
