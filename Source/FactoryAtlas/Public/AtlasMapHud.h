@@ -27,6 +27,12 @@ public:
 	 */
 	static TSharedRef<SWidget> MakeWindowHud();
 
+	/**
+	 * Where one of the game's own controls on the map screen is, by its widget name and in Geometry's units. Not valid
+	 * while the control is hidden or missing.
+	 */
+	FBox2f FindGameControl(const TCHAR* Name, const FGeometry& Geometry) const;
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;

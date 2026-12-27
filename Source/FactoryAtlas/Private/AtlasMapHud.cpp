@@ -176,15 +176,12 @@ namespace
 			];
 	}
 
-	/**
-	 * The map's mouse shortcuts along the bottom of the map, in the look of the game's own key hints: each a dark
-	 * tile with its action over an orange key chip. Clicks pass through it to the map.
-	 */
-	TSharedRef<SWidget> MakeKeyHints(const TArray<TPair<const TCHAR*, const TCHAR*>>& Shortcuts);
+	using FShortcuts = TArray<TPair<const TCHAR*, const TCHAR*>>;
 
-	TSharedRef<SWidget> MakeShortcutBar(EView View)
+	/** The map's mouse shortcuts while no tool is out. */
+	FShortcuts MapShortcuts(EView View)
 	{
-		TArray<TPair<const TCHAR*, const TCHAR*>> Shortcuts = {
+		FShortcuts Shortcuts = {
 			{ TEXT("Open Settings"), TEXT("LMB") },
 			{ TEXT("Copy Settings"), TEXT("Ctrl + RMB") },
 			{ TEXT("Paste Settings"), TEXT("Ctrl + LMB") },
@@ -200,7 +197,7 @@ namespace
 			Shortcuts.Add({ TEXT("Pan"), TEXT("Drag LMB / RMB") });
 			Shortcuts.Add({ TEXT("Find Yourself"), TEXT("Double-click") });
 		}
-		return MakeKeyHints(Shortcuts);
+		return Shortcuts;
 	}
 
 	/**
@@ -209,16 +206,24 @@ namespace
 	 */
 	constexpr float KeyChipOverlap = 4.f;
 
-	/** A row of key hint tiles, each an action with an orange key chip hanging off its bottom edge. */
-	TSharedRef<SWidget> MakeKeyHints(const TArray<TPair<const TCHAR*, const TCHAR*>>& Shortcuts)
+	/**
+	 * Adds key hint tiles to the bar along the bottom of the map, shown while IsShown says so. Each is in the look of
+	 * the game's own key hints, an action with an orange key chip hanging off its bottom edge, and takes a slot of its
+	 * own so the bar can wrap between any two. Clicks pass through them to the map.
+	 */
+	void AddKeyHints(SWrapBox& Bar, const FShortcuts& Shortcuts, TFunction<bool(const UAtlasSubsystem&)> IsShown)
 	{
 		const FAtlasStyle& Style = FAtlasStyle::Get();
-		const TSharedRef<SHorizontalBox> Bar = SNew(SHorizontalBox).Visibility(EVisibility::HitTestInvisible);
-		for (int32 i = 0; i < Shortcuts.Num(); i++)
+		for (const TPair<const TCHAR*, const TCHAR*>& Shortcut : Shortcuts)
 		{
-			Bar->AddSlot().AutoWidth().Padding(FMargin(2.f, 0.f))
+			Bar.AddSlot().Padding(FMargin(2.f, 0.f))
 			[
 				SNew(SVerticalBox)
+				.Visibility_Lambda([IsShown]()
+				{
+					const UAtlasSubsystem* Atlas = Sub();
+					return Atlas && IsShown(*Atlas) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+				})
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(SBorder)
@@ -226,7 +231,7 @@ namespace
 					.HAlign(HAlign_Center)
 					.Padding(FMargin(12.f, 7.f, 12.f, 7.f + KeyChipOverlap))
 					[
-						SNew(STextBlock).Font(Style.FontBold).ColorAndOpacity(FSlateColor(TextMain)).Text(FText::FromString(Shortcuts[i].Key))
+						SNew(STextBlock).Font(Style.FontBold).ColorAndOpacity(FSlateColor(TextMain)).Text(FText::FromString(Shortcut.Key))
 					]
 				]
 				// Later slots paint on top, so the chip sits over the tile's edge.
@@ -236,12 +241,11 @@ namespace
 					.BorderImage(&Style.KeyChip)
 					.Padding(FMargin(6.f, 0.f))
 					[
-						SNew(STextBlock).Font(Style.FontSmall).ColorAndOpacity(FSlateColor(FLinearColor::White)).Text(FText::FromString(Shortcuts[i].Value))
+						SNew(STextBlock).Font(Style.FontSmall).ColorAndOpacity(FSlateColor(FLinearColor::White)).Text(FText::FromString(Shortcut.Value))
 					]
 				]
 			];
 		}
-		return Bar;
 	}
 
 	/**
@@ -706,6 +710,12 @@ public:
 	{
 		const FAtlasStyle& Style = FAtlasStyle::Get();
 		View = InArgs._View;
+		if (View == EView::Game)
+		{
+			// Where the game's own controls usually are, so nothing jumps when they are first measured.
+			PanelTop = 72.f;
+			ZoomInset = FVector2f(255.f, 125.f);
+		}
 		SetVisibility(EVisibility::SelfHitTestInvisible);
 
 		ChildSlot
@@ -715,15 +725,15 @@ public:
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Right)
 			.VAlign(VAlign_Top)
-			.Padding(FMargin(0.f, 6.f, 12.f, 0.f))
+			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, PanelTop, PanelRight, 0.f); }))
 			[
 				SAssignNew(Panel, SAtlasPanelBorder)
 				.BorderImage(&Style.Body)
 				.Padding(FMargin(0.f))
 				[
 					SNew(SBox)
-					.WidthOverride(290.f)
-					// No taller than the room above the game's own bar along the bottom; past that the tab scrolls.
+					.WidthOverride(PanelWidth)
+					// No taller than the room above the game's zoom control and bar along the bottom; past that the tab scrolls.
 					.MaxDesiredHeight_Lambda([this]() -> FOptionalSize
 					{
 						const float Height = float(GetCachedGeometry().GetLocalSize().Y);
@@ -731,8 +741,8 @@ public:
 						{
 							return FOptionalSize(); // Not laid out yet
 						}
-						const float Below = View == EView::Game ? HintInset + 106.f : 12.f;
-						return FMath::Max(160.f, Height - 6.f - Below);
+						const float Below = FMath::Max(BarBottom(), ZoomInset.Y > 0.f ? ZoomInset.Y + ControlGap : 0.f);
+						return FMath::Max(160.f, Height - PanelTop - Below);
 					})
 					[
 						SNew(SVerticalBox)
@@ -743,19 +753,22 @@ public:
 			]
 			// Kept above the screen's bottom edge even when the map reaches past it; see HintInset.
 			+ SOverlay::Slot()
-			.HAlign(HAlign_Center)
+			.HAlign(HAlign_Fill)
 			.VAlign(VAlign_Bottom)
-			// 106 clears the game's own marker and stamp bar along the bottom of the map, about 90 tall.
-			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, View == EView::Game ? HintInset + 106.f : 12.f); }))
+			// Beside the Atlas panel and the game's zoom control, never under them; what doesn't fit goes on another line.
+			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(BarLeft, 0.f, BarRight(), BarBottom()); }))
 			[
-				SNew(SHorizontalBox)
+				SAssignNew(HintBar, SWrapBox)
+				.HAlign(HAlign_Center)
+				.InnerSlotPadding(FVector2D(0.f, 6.f))
+				.PreferredSize_Lambda([this]() { return FMath::Max(200.f, float(GetCachedGeometry().GetLocalSize().X) - BarLeft - BarRight()); })
 				// Basic and read-only map have no tools and take no clicks, so neither the tool tiles nor the key hints show.
 				.Visibility_Lambda([]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsReadOnly() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					SAssignNew(MeasureTile, SBox)[MakeMeasureTile()]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					// Only where wires can be built from the map: single player, the host, or a client whose host runs Atlas.
 					SAssignNew(WireTile, SBox)
@@ -767,7 +780,7 @@ public:
 							[this]() { ToggleWiring(); })
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					SAssignNew(PlaceTile, SBox)
 					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->CanBuildBelts() ? EVisibility::Visible : EVisibility::Collapsed; })
@@ -777,7 +790,7 @@ public:
 							[this]() { TogglePlacing(); })
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					SAssignNew(DismantleTile, SBox)
 					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->CanDismantleOrWire() ? EVisibility::Visible : EVisibility::Collapsed; })
@@ -787,7 +800,7 @@ public:
 							[this]() { if (UAtlasSubsystem* Atlas = Sub()) { Atlas->SetDismantling(View, !Atlas->IsDismantling(View)); } })
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					SAssignNew(RecipeTile, SBox)
 					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->CanBuildBelts() ? EVisibility::Visible : EVisibility::Collapsed; })
@@ -797,7 +810,7 @@ public:
 							[this]() { if (UAtlasSubsystem* Atlas = Sub()) { Atlas->SetChangingRecipes(View, !Atlas->IsChangingRecipes(View)); } })
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(2.f, 0.f))
+				+ SWrapBox::Slot().Padding(FMargin(2.f, 0.f))
 				[
 					SAssignNew(PaintTile, SBox)
 					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->CanBuildBelts() ? EVisibility::Visible : EVisibility::Collapsed; })
@@ -807,124 +820,12 @@ public:
 							[this]() { if (UAtlasSubsystem* Atlas = Sub()) { Atlas->SetPainting(View, !Atlas->IsPainting(View)); } })
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && (Atlas->IsMeasuring(View) || Atlas->IsWiring(View) || Atlas->IsPlacing(View) || Atlas->IsPicking(View)) ? EVisibility::Collapsed : EVisibility::HitTestInvisible; })
-					[
-						MakeShortcutBar(View)
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsMeasuring(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Measure Box"), TEXT("Drag LMB") },
-							{ TEXT("Measure Line"), TEXT("Shift + Drag LMB") },
-							{ TEXT("Pick Box"), TEXT("LMB on Box") },
-							{ TEXT("Pan"), TEXT("Space + Drag LMB") },
-							{ TEXT("Stop Measuring"), TEXT("Esc / G") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsWiring(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Connect"), TEXT("LMB Building") },
-							{ TEXT("Place Pole"), TEXT("LMB Ground") },
-							{ TEXT("Connect Many"), TEXT("Drag RMB") },
-							{ TEXT("Pan"), TEXT("Drag LMB") },
-							{ TEXT("Drop Wire"), TEXT("RMB") },
-							{ TEXT("Stop Wiring"), TEXT("Esc / Alt + W") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsPlacing(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Build"), TEXT("LMB") },
-							{ TEXT("Build Row"), TEXT("Drag LMB") },
-							{ TEXT("Manifold"), TEXT("Ctrl + Drag LMB") },
-							{ TEXT("Rotate"), TEXT("R / Shift + R") },
-							{ TEXT("Take Machine"), TEXT("MMB") },
-							{ TEXT("Pick Building"), TEXT("Q") },
-							{ TEXT("Pan"), TEXT("Space + Drag LMB") },
-							{ TEXT("Put Down"), TEXT("RMB") },
-							{ TEXT("Stop Placing"), TEXT("Esc / Alt + Q") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsDismantling(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Pick"), TEXT("LMB") },
-							{ TEXT("Pick Box"), TEXT("Drag LMB") },
-							{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
-							{ TEXT("Pan"), TEXT("Space + Drag LMB") },
-							{ TEXT("Dismantle"), TEXT("Enter") },
-							{ TEXT("Clear"), TEXT("RMB") },
-							{ TEXT("Stop"), TEXT("Esc / Alt + F") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsChangingRecipes(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Pick Machine"), TEXT("LMB") },
-							{ TEXT("Pick Box"), TEXT("Drag LMB") },
-							{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
-							{ TEXT("Pan"), TEXT("Space + Drag LMB") },
-							{ TEXT("Clear"), TEXT("RMB") },
-							{ TEXT("Stop"), TEXT("Esc / Alt + R") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsPainting(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Pick / Filter Out"), TEXT("LMB") },
-							{ TEXT("Pick Box"), TEXT("Drag LMB") },
-							{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
-							{ TEXT("Pan"), TEXT("Space + Drag LMB") },
-							{ TEXT("Clear"), TEXT("RMB") },
-							{ TEXT("Stop"), TEXT("Esc / Alt + C") },
-						})
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox)
-					.Visibility_Lambda([this]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->IsConnecting(View) ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-					[
-						MakeKeyHints({
-							{ TEXT("Connect All in Box"), TEXT("Release RMB") },
-							{ TEXT("Cancel"), TEXT("Esc") },
-						})
-					]
-				]
 			]
 			// Above the shortcut bar while picking a building to place; see MakePlacePicker.
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Bottom)
-			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, (View == EView::Game ? HintInset + 106.f : 12.f) + 70.f); }))
+			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, AboveBar()); }))
 			[
 				MakePlacePicker()
 			]
@@ -932,7 +833,7 @@ public:
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Bottom)
-			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, (View == EView::Game ? HintInset + 106.f : 12.f) + 70.f); }))
+			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, AboveBar()); }))
 			[
 				MakeRecipePanel()
 			]
@@ -940,7 +841,7 @@ public:
 			+ SOverlay::Slot()
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Bottom)
-			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, (View == EView::Game ? HintInset + 106.f : 12.f) + 70.f); }))
+			.Padding(TAttribute<FMargin>::CreateLambda([this]() { return FMargin(0.f, 0.f, 0.f, AboveBar()); }))
 			[
 				MakePaintPanel()
 			]
@@ -961,6 +862,66 @@ public:
 				MakeMeasurePanel()
 			]
 		];
+
+		AddKeyHints(*HintBar, MapShortcuts(View), [this](const UAtlasSubsystem& Atlas)
+		{
+			return !Atlas.IsMeasuring(View) && !Atlas.IsWiring(View) && !Atlas.IsPlacing(View) && !Atlas.IsPicking(View);
+		});
+		AddKeyHints(*HintBar, {
+			{ TEXT("Measure Box"), TEXT("Drag LMB") },
+			{ TEXT("Measure Line"), TEXT("Shift + Drag LMB") },
+			{ TEXT("Pick Box"), TEXT("LMB on Box") },
+			{ TEXT("Pan"), TEXT("Space + Drag LMB") },
+			{ TEXT("Stop Measuring"), TEXT("Esc / G") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsMeasuring(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Connect"), TEXT("LMB Building") },
+			{ TEXT("Place Pole"), TEXT("LMB Ground") },
+			{ TEXT("Connect Many"), TEXT("Drag RMB") },
+			{ TEXT("Pan"), TEXT("Drag LMB") },
+			{ TEXT("Drop Wire"), TEXT("RMB") },
+			{ TEXT("Stop Wiring"), TEXT("Esc / Alt + W") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsWiring(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Build"), TEXT("LMB") },
+			{ TEXT("Build Row"), TEXT("Drag LMB") },
+			{ TEXT("Manifold"), TEXT("Ctrl + Drag LMB") },
+			{ TEXT("Rotate"), TEXT("R / Shift + R") },
+			{ TEXT("Take Machine"), TEXT("MMB") },
+			{ TEXT("Pick Building"), TEXT("Q") },
+			{ TEXT("Pan"), TEXT("Space + Drag LMB") },
+			{ TEXT("Put Down"), TEXT("RMB") },
+			{ TEXT("Stop Placing"), TEXT("Esc / Alt + Q") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsPlacing(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Pick"), TEXT("LMB") },
+			{ TEXT("Pick Box"), TEXT("Drag LMB") },
+			{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
+			{ TEXT("Pan"), TEXT("Space + Drag LMB") },
+			{ TEXT("Dismantle"), TEXT("Enter") },
+			{ TEXT("Clear"), TEXT("RMB") },
+			{ TEXT("Stop"), TEXT("Esc / Alt + F") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsDismantling(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Pick Machine"), TEXT("LMB") },
+			{ TEXT("Pick Box"), TEXT("Drag LMB") },
+			{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
+			{ TEXT("Pan"), TEXT("Space + Drag LMB") },
+			{ TEXT("Clear"), TEXT("RMB") },
+			{ TEXT("Stop"), TEXT("Esc / Alt + R") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsChangingRecipes(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Pick / Filter Out"), TEXT("LMB") },
+			{ TEXT("Pick Box"), TEXT("Drag LMB") },
+			{ TEXT("Unpick Box"), TEXT("Shift + Drag LMB") },
+			{ TEXT("Pan"), TEXT("Space + Drag LMB") },
+			{ TEXT("Clear"), TEXT("RMB") },
+			{ TEXT("Stop"), TEXT("Esc / Alt + C") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsPainting(View); });
+		AddKeyHints(*HintBar, {
+			{ TEXT("Connect All in Box"), TEXT("Release RMB") },
+			{ TEXT("Cancel"), TEXT("Esc") },
+		}, [this](const UAtlasSubsystem& Atlas) { return Atlas.IsConnecting(View); });
 	}
 
 	// Measure tool
@@ -2439,6 +2400,24 @@ public:
 				const float Bottom = float(AllottedGeometry.GetAbsolutePosition().Y + AllottedGeometry.GetAbsoluteSize().Y);
 				HintInset = FMath::Max(0.f, (Bottom - ViewportBottom) / FMath::Max(AllottedGeometry.Scale, 0.01f));
 			}
+		}
+
+		if (const UAtlasMapHud* Host = Owner.Get())
+		{
+			const FVector2f Size(AllottedGeometry.GetLocalSize());
+			const FBox2f Coordinates = Host->FindGameControl(TEXT("mMapCoordinates"), AllottedGeometry);
+			PanelTop = Coordinates.bIsValid && Coordinates.Max.X > Size.X - PanelRight - PanelWidth ? FMath::CeilToFloat(Coordinates.Max.Y + ControlGap) : 6.f;
+			// The backing tile is the largest part of the zoom control, but fullscreen hides it.
+			FBox2f Zoom(ForceInit);
+			for (const TCHAR* Name : { TEXT("mZoomSlider"), TEXT("mZoomText"), TEXT("Widget_Window_ContentBackground_DarkMode") })
+			{
+				const FBox2f Part = Host->FindGameControl(Name, AllottedGeometry);
+				if (Part.bIsValid)
+				{
+					Zoom += Part;
+				}
+			}
+			ZoomInset = Zoom.bIsValid ? FVector2f(FMath::CeilToFloat(Size.X - Zoom.Min.X), FMath::CeilToFloat(Size.Y - Zoom.Min.Y)) : FVector2f::ZeroVector;
 		}
 
 		// Read once a frame; every line of the configure panel shows a piece of it.
@@ -5252,6 +5231,30 @@ private:
 	FVector2f MeasureOffset = FVector2f::ZeroVector;
 	/** Local units of this widget below the bottom of the screen; the hint bar sits above them. */
 	float HintInset = 0.f;
+	TSharedPtr<SWrapBox> HintBar;
+
+	static constexpr float PanelWidth = 290.f;
+	static constexpr float PanelRight = 12.f;
+	static constexpr float ControlGap = 6.f; // Between ours and the game's own controls
+	static constexpr float BarLeft = 12.f;
+	/** Top of the Atlas panel, under the game's "Navigate to" box when that shows. */
+	float PanelTop = 6.f;
+	/** From this widget's right and bottom edges to the far corner of the game's zoom control, zero while it is hidden. */
+	FVector2f ZoomInset = FVector2f::ZeroVector;
+
+	/** Room left under the hint bar. 106 clears the game's own marker and stamp bar on its map, about 90 tall. */
+	float BarBottom() const { return View == EView::Game ? HintInset + 106.f : 12.f; }
+
+	/** Room left beside the hint bar for the game's zoom control and, while it is open, the Atlas panel. */
+	float BarRight() const
+	{
+		const UAtlasSubsystem* Atlas = Sub();
+		const float ForPanel = Atlas && Atlas->IsPanelOpen() ? PanelRight + PanelWidth + ControlGap : BarLeft;
+		return FMath::Max(ForPanel, ZoomInset.X > 0.f ? ZoomInset.X + ControlGap : 0.f);
+	}
+
+	/** Where the panels that sit over the hint bar go, however many lines it takes. */
+	float AboveBar() const { return BarBottom() + FMath::Max(70.f, (HintBar ? float(HintBar->GetDesiredSize().Y) : 0.f) + 20.f); }
 	FVector2f SelectionOffset = FVector2f::ZeroVector;
 	FCustomizeState Custom;
 	uint32 BuiltSelectionVersion = MAX_uint32;
@@ -6249,4 +6252,41 @@ void UAtlasMapHud::RestoreFullscreen()
 		FullscreenUndo[i]();
 	}
 	FullscreenUndo.Reset();
+}
+
+FBox2f UAtlasMapHud::FindGameControl(const TCHAR* Name, const FGeometry& Geometry) const
+{
+	const FBox2f None(ForceInit);
+	const UUserWidget* Container = GetTypedOuter<UUserWidget>();
+	if (!Container || !Container->WidgetTree)
+	{
+		return None;
+	}
+	UWidget* Found = Container->WidgetTree->FindWidget(FName(Name));
+	if (!Found)
+	{
+		const UUserWidget* Map = Cast<UUserWidget>(Container->WidgetTree->FindWidget(TEXT("Widget_Map")));
+		Found = Map && Map->WidgetTree ? Map->WidgetTree->FindWidget(FName(Name)) : nullptr;
+	}
+	// A hidden widget keeps the geometry it last had, so every holder has to be showing too.
+	for (UWidget* Widget = Found; Widget && Widget != Container; Widget = AtlasFullscreen::ParentOf(Widget))
+	{
+		const ESlateVisibility Shown = Widget->GetVisibility();
+		if (Shown == ESlateVisibility::Collapsed || Shown == ESlateVisibility::Hidden)
+		{
+			return None;
+		}
+	}
+	if (!Found)
+	{
+		return None;
+	}
+	const FGeometry& Theirs = Found->GetCachedGeometry();
+	const FVector2f Size(Theirs.GetLocalSize());
+	if (Size.X < 1.f || Size.Y < 1.f)
+	{
+		return None; // Not laid out yet
+	}
+	return FBox2f(FVector2f(Geometry.AbsoluteToLocal(Theirs.LocalToAbsolute(FVector2f::ZeroVector))),
+		FVector2f(Geometry.AbsoluteToLocal(Theirs.LocalToAbsolute(Size))));
 }
