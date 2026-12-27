@@ -256,6 +256,7 @@ namespace Atlas
 		int32 PipeTierFromTop = 0; // The same for pipes
 		bool bAllowClipping = true; // Build from the map through other buildings, ignoring only clearance overlaps
 		bool bTooltips = true; // Hover tooltips on the Atlas panel's buttons and fields
+		bool bKeyHints = true; // Key hints along the bottom of the map. Off too while the game's own key shortcuts are hidden
 		// The minimap in a corner of the screen while playing (AtlasMinimap.cpp). Shown from Mods > Atlas; its size,
 		// zoom and corner are on the map's Settings tab.
 		bool bMinimap = true;

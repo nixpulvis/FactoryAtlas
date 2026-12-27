@@ -213,7 +213,8 @@ namespace
 	TSharedRef<SWidget> MakeKeyHints(const TArray<TPair<const TCHAR*, const TCHAR*>>& Shortcuts)
 	{
 		const FAtlasStyle& Style = FAtlasStyle::Get();
-		const TSharedRef<SHorizontalBox> Bar = SNew(SHorizontalBox).Visibility(EVisibility::HitTestInvisible);
+		const TSharedRef<SHorizontalBox> Bar = SNew(SHorizontalBox)
+			.Visibility_Lambda([]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->GetSettings().bKeyHints ? EVisibility::HitTestInvisible : EVisibility::Collapsed; });
 		for (int32 i = 0; i < Shortcuts.Num(); i++)
 		{
 			Bar->AddSlot().AutoWidth().Padding(FMargin(2.f, 0.f))
@@ -1216,7 +1217,7 @@ public:
 			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, -KeyChipOverlap, 0.f, 0.f))
 			[
 				SNew(SBorder)
-				.Visibility(EVisibility::HitTestInvisible)
+				.Visibility_Lambda([]() { const UAtlasSubsystem* Atlas = Sub(); return Atlas && Atlas->GetSettings().bKeyHints ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
 				.BorderImage(&Style.KeyChip)
 				.BorderBackgroundColor_Lambda([IsOn]() { return FSlateColor(IsOn() ? FLinearColor(FColor(16, 16, 17)) : FLinearColor::White); })
 				.Padding(FMargin(6.f, 0.f))

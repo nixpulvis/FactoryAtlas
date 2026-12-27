@@ -8,7 +8,9 @@
 #include "Configuration/Properties/WidgetExtension/CP_Section.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "FGGameUserSettings.h"
 #include "FactoryAtlas.h"
+#include "Settings/FGUserSetting.h"
 
 namespace
 {
@@ -73,6 +75,32 @@ namespace
 			Out = Property->Value;
 		}
 	}
+
+	/**
+	 * Whether the game shows its own key hints in menus and while building, from Options > User Interface. The option's
+	 * id is read from its asset, and whether it shows or hides them from that id. Shown if the option can't be read.
+	 */
+	bool GameShowsKeyHints()
+	{
+		static const FString Id = []()
+		{
+			const UFGUserSetting* Setting = LoadObject<UFGUserSetting>(nullptr,
+				TEXT("/Game/FactoryGame/Settings/OptionsMenu/UserInterface/US_ShowDynamicKeyShortcuts.US_ShowDynamicKeyShortcuts"));
+			const FString Found = Setting ? Setting->StrId : FString();
+			UE_LOG(LogFactoryAtlas, Display, TEXT("The game's key hint option is '%s'"), *Found);
+			return Found;
+		}();
+		const IFGOptionInterface* Options = Id.IsEmpty() ? nullptr : UFGGameUserSettings::GetFGGameUserSettings();
+		if (!Options)
+		{
+			return true;
+		}
+		const bool bHides = Id.Contains(TEXT("Hide"));
+		const FVariant Value = Options->GetOptionValue(Id, FVariant(!bHides));
+		const bool bOn = Value.GetType() == EVariantTypes::Bool ? Value.GetValue<bool>()
+			: Value.GetType() == EVariantTypes::Int32 ? Value.GetValue<int32>() != 0 : !bHides;
+		return bOn != bHides;
+	}
 }
 
 UAtlasModConfig::UAtlasModConfig(const FObjectInitializer& ObjectInitializer)
@@ -114,6 +142,9 @@ UAtlasModConfig::UAtlasModConfig(const FObjectInitializer& ObjectInitializer)
 	UCP_Section* Interface = AddSection(Root, TEXT("Interface"), TEXT("Interface"));
 	AddBool(Interface, TEXT("Tooltips"), TEXT("Show tooltips"),
 		TEXT("Shows a short explanation when the cursor rests on a button or field in the Atlas panel."), Defaults.bTooltips);
+	AddBool(Interface, TEXT("KeyHints"), TEXT("Show key hints"),
+		TEXT("Shows the keyboard and mouse shortcuts along the bottom of the map. The tool buttons stay when this is off. The hints also hide while the game's own dynamic key shortcuts are hidden in Options > User Interface."),
+		Defaults.bKeyHints);
 
 	UCP_Section* Map = AddSection(Root, TEXT("Map"), TEXT("Map"));
 	AddBool(Map, TEXT("Outlines"), TEXT("Building outlines"),
@@ -181,6 +212,8 @@ bool UAtlasModConfig::Read(const UObject* WorldContext, Atlas::FSettings& Settin
 
 	const UConfigPropertySection* Interface = Cast<UConfigPropertySection>(Root->SectionProperties.FindRef(TEXT("Interface")));
 	ReadBool(Interface, TEXT("Tooltips"), Settings.bTooltips);
+	ReadBool(Interface, TEXT("KeyHints"), Settings.bKeyHints);
+	Settings.bKeyHints &= GameShowsKeyHints();
 
 	const UConfigPropertySection* Map = Cast<UConfigPropertySection>(Root->SectionProperties.FindRef(TEXT("Map")));
 	ReadBool(Map, TEXT("Outlines"), Settings.bOutlines);
