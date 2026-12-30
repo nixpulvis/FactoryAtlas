@@ -8,8 +8,8 @@
 // It is drawn straight to the screen, not through a retainer (an offscreen image redrawn only on movement): the
 // retainer's image came out faded, and drawn over the marker and scale bar, in game.
 //
-// It hides while the game's map is open, while a menu has the mouse, while the HUD is hidden, and when turned
-// off in Mods > Atlas.
+// It hides while the game's map is open, while a menu has the mouse, while the HUD is hidden, in photo mode, and
+// when turned off in Mods > Atlas.
 
 #include "AtlasMinimap.h"
 
@@ -23,6 +23,7 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "FGPhotoModeComponent.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameStateBase.h"
@@ -424,8 +425,9 @@ namespace AtlasMinimapDetail
 				PawnSeenSeconds = Now;
 			}
 			const AHUD* Hud = Controller->GetHUD();
+			const UFGPhotoModeComponent* PhotoMode = UFGPhotoModeComponent::GetUFGPhotoModeComponent(Controller);
 			if (Now - PawnSeenSeconds < StartDelaySeconds || !Atlas.GetSettings().bMinimap || Atlas.IsGameMapShown()
-				|| Controller->ShouldShowMouseCursor() || (Hud && !Hud->bShowHUD))
+				|| Controller->ShouldShowMouseCursor() || (Hud && !Hud->bShowHUD) || (PhotoMode && PhotoMode->GetIsPhotoModeOn()))
 			{
 				return nullptr;
 			}
